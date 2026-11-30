@@ -40,6 +40,13 @@ public class PartitionArray<T>
         }
     }
 
+    public ref T GetRef(int index)
+    {
+        var partition = index >> PartitionShift;
+        var innerIndex = index & PartitionMask;
+        return ref partitions[partition][innerIndex];
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Expand()
     {
