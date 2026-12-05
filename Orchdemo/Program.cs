@@ -1,97 +1,99 @@
 ﻿
 using Routinely;
-using System.Collections;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Runtime.CompilerServices;
+
+const int workersCount = 4;
+const int totalItems = 100_000;
+const int itemsPerWorker = totalItems / workersCount;
 
 GameOrchestor.ThreadInit(ctx =>
 {
+    // Init
+    var coroutines = new Orchestrated<Coroutine>[totalItems];
+
+    int populated = 0;
+
+    static async Coroutine main()
+    {
+        while (true)
+        {
+            await Coroutine.Yield();
+        }
+    }
+
+    for (var i = 0; i < totalItems; i++)
+    {
+        var curI = i;
+        GameOrchestor.In.Enqueue(ref curI, (ref i) =>
+        {
+
+            var context = (coroutines, i);
+            GameOrchestor.Context.Worker.In(ref context, (ref ctx) =>
+            {
+                ctx.coroutines[ctx.i] = main().AsOrchestrated();
+                populated++;
+            });
+        });
+    }
+
+    int alive = totalItems;
+    var r = new Random();
+
     ctx.AddPhase(ctx =>
     {
-        //while (ctx.Out.TryDequeue(out var item))
+        //if(r.Next(0, 10) != 0)
         //{
-        //    //Console.WriteLine($"Phase 1 processed item: {item}");
+        //    return;
         //}
+
+        //if(alive == 0)
+        //{
+        //    return;
+        //}
+
+        //if(populated != totalItems)
+        //{
+        //    return;
+        //}
+
+        //var kill = r.Next(0, alive);
+        //var context = coroutines[kill];
+
+        //coroutines[kill] = coroutines[--alive];
+
+        //ctx.Worker.In(ref context, static (ref ctx) => ctx.Orchestrate(static (ref co) =>
+        //{
+        //    co.Cancel();
+        //}));
     });
 
-    //ctx.AddPhase(ctx =>
-    //{
-    //    //while (ctx.Out.TryDequeue(out var item))
-    //    //{
-    //    //    //Console.WriteLine($"Phase 2 processed item: {item}");
-    //    //}
-    //});
-
-    //ctx.AddPhase(ctx =>
-    //{
-    //    //while (ctx.Out.TryDequeue(out var item))
-    //    //{
-    //    //    //Console.WriteLine($"Phase 3 processed item: {item}");
-    //    //}
-    //});
-
-    const int workersCount = 4;
     ctx.AddWorkers(workersCount, (worker, index) =>
     {
-        const int totalItems = 500_000;
-        const int itemsPerWorker = totalItems / workersCount;
         worker.AddPhase(ctx =>
         {
-            for(var i = 0; i < itemsPerWorker; i++)
-            {
-                worker.Enqueue(static () => { });
-                //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 1 - Item {i}"));
-                //ctx.Out.Enqueue($"Worker {index} Phase 1 - Item {i}");
-            }
-            //worker.Enqueue(() => { });
-            //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 1"));
-            //ctx.Out.Enqueue($"Worker {index} Phase 1");
+            Coroutine.ResumeAll();
         });
-
-        //worker.AddPhase(ctx =>
-        //{
-        //    for (var i = 0; i < itemsPerWorker; i++)
-        //    {
-        //        worker.Enqueue(static () => { });
-        //        //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 1 - Item {i}"));
-        //        //ctx.Out.Enqueue($"Worker {index} Phase 1 - Item {i}");
-        //    }
-
-        //    //worker.Enqueue(() => { });
-        //    //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 2"));
-        //    //ctx.Out.Enqueue($"Worker {index} Phase 2");
-        //});
-
-        //worker.AddPhase(ctx =>
-        //{
-        //    for (var i = 0; i < itemsPerWorker; i++)
-        //    {
-        //        worker.Enqueue(static () => { });
-        //        //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 1 - Item {i}"));
-        //        //ctx.Out.Enqueue($"Worker {index} Phase 1 - Item {i}");
-        //    }
-        //    //worker.Enqueue(() => { });
-        //    //worker.Enqueue(() => Console.WriteLine($"Worker {index} Phase 3"));
-        //    //ctx.Out.Enqueue($"Worker {index} Phase 3");
-        //});
     });
 });
 
-var sw = Stopwatch.StartNew();
+var timer = Stopwatch.StartNew();
 
 while (true)
 {
-    sw.Start();
-    GameOrchestor.Orchesestrate();
-    sw.Stop();
+    timer.Start();
 
-    Console.WriteLine($"Took {sw.ElapsedMilliseconds} ms");
+    GameOrchestor.Orchestrate();
+    //w.SpinOnce(0);
+    timer.Stop();
 
-    sw.Reset();
+
+    Console.WriteLine($"Orchestration completed in {((double)timer.ElapsedTicks / Stopwatch.Frequency)} seconds");
+    //Console.WriteLine($"Orchestration completed in {((double)timer.ElapsedMilliseconds)} ms");
+    timer.Reset();
 }
+
 
 public class GameOrchestor : Orchestrator<GameOrchestor>
 {
@@ -100,17 +102,30 @@ public class GameOrchestor : Orchestrator<GameOrchestor>
 public abstract class Orchestrator<TContext>
     where TContext : Orchestrator<TContext>, new()
 {
+    private int nextWorkIndex = 0;
     private Barrier barrier;
 
     private readonly List<Action<TContext>> _phases = new();
 
-    private readonly List<Worker<TContext>> _workers = new();
-
-    private readonly OrchestrationQueue<CoroutineStateMachine> _inQueue = new();
-    private readonly OrchestrationQueue<CoroutineStateMachine> _outQueue = new();
+    public readonly List<Worker<TContext>> Workers = new();
 
     [ThreadStatic]
-    private static TContext Context;
+    public static TContext Context;
+
+    [ThreadStatic]
+    public static CommandQueue In = CommandQueue.Create();
+
+    public Worker<TContext> Worker
+    {
+        get
+        {
+            var worker = Workers[nextWorkIndex++];
+            if (nextWorkIndex == Workers.Count)
+                nextWorkIndex = 0;
+
+            return worker;
+        }
+    }
 
     static Orchestrator()
     {
@@ -127,39 +142,36 @@ public abstract class Orchestrator<TContext>
     {
         action(Context);
 
-        if (!Context._workers.All(w => w.Phases.Count == Context._phases.Count))
+        if (!Context.Workers.All(w => w.Phases.Count == Context._phases.Count))
         {
             throw new InvalidOperationException("All workers must have the same number of phases as the orchestrator.");
         }
 
-        Context.barrier = new Barrier(Context._workers.Count + 1);
+        Context.barrier = new Barrier(Context.Workers.Count + 1);
 
-        foreach (var worker in Context._workers)
+        foreach (var worker in Context.Workers)
         {
             worker.thread.Start();
         }
+
+        Context.barrier.SignalAndWait();
     }
 
-    public static void Orchesestrate()
+    public static void Orchestrate()
     {
         var phases = Context._phases;
 
+        In.Drain();
+
         foreach (var phase in phases)
         {
-            foreach(var worker in Context._workers)
-            {
-                int count = 0;
-                foreach(ref var orchestration in worker.OutQueue)
-                {
-                    orchestration.MoveNext();
-                    worker.InQueue.Enqueue(ref orchestration);
-                    //Console.WriteLine($"Orchestrator processed item: {count++}");
-                }
 
-                worker.OutQueue.Clear();
+            Context.barrier.SignalAndWait();
+            foreach (var worker in Context.Workers)
+            {
+                worker.OutQueue.Drain();
             }
             phase(Context);
-            Context.barrier.SignalAndWait();
             Context.barrier.SignalAndWait();
         }
     }
@@ -169,22 +181,28 @@ public abstract class Orchestrator<TContext>
         for (int i = 0; i < count; i++)
         {
             var workerContext = new Worker<TContext>(Context);
+            Workers.Add(workerContext);
             action(workerContext, i);
-            _workers.Add(workerContext);
 
             var t = new Thread(() =>
             {
+                Coroutine.ThreadInit();
+
+                WorkerQueue.InQueue = workerContext.InQueue;
+                WorkerQueue.OutQueue = workerContext.OutQueue;
+
+                workerContext.Context.barrier.SignalAndWait();
+
                 while (true)
                 {
                     foreach (var phase in workerContext.Phases)
                     {
                         workerContext.Context.barrier.SignalAndWait();
-                        foreach(ref var orchestration in workerContext.InQueue)
-                        {
-                            orchestration.Free();
-                        }
-                        workerContext.InQueue.Clear();
+
+                        workerContext.InQueue.Drain();
+
                         phase(workerContext.Context);
+
                         workerContext.Context.barrier.SignalAndWait();
                     }
                 }
@@ -200,6 +218,15 @@ public abstract class Orchestrator<TContext>
     }
 }
 
+public static class WorkerQueue
+{
+    [ThreadStatic]
+    public static CommandQueue? OutQueue;
+
+    [ThreadStatic]
+    public static CommandQueue? InQueue;
+}
+
 public class Worker<TContext>(TContext context)
     where TContext : Orchestrator<TContext>, new()
 {
@@ -209,28 +236,35 @@ public class Worker<TContext>(TContext context)
 
     internal Thread thread;
 
-    internal readonly OrchestrationQueue<CoroutineStateMachine> InQueue = new();
-    internal readonly OrchestrationQueue<CoroutineStateMachine> OutQueue = new();
-    internal readonly OrchestrationQueue<CoroutineStateMachine> DisposeQueue = new();
+    internal readonly CommandQueue InQueue = CommandQueue.Create();
+    internal readonly CommandQueue OutQueue = CommandQueue.Create();
+
+    public int ExecutedCount = 0;
 
     public void AddPhase(Action<TContext> action)
     {
         Phases.Add(action);
     }
 
-    public void Enqueue(Action action)
-    {
-        var orchestration = new Orchestration(action);
-        var stateMachine = CoroutineStateMachine<Orchestration>.CaptureStateMachine(ref orchestration);
-        OutQueue.Enqueue(ref stateMachine);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Out(Action action)
+        => OutQueue.Enqueue(action);
 
-    public void Enqueue<TState>(ref TState context, OrchestrationAction<TState> action)
-    {
-        var orchestration = new Orchestration<TState>(ref context, action);
-        var stateMachine = CoroutineStateMachine<Orchestration<TState>>.CaptureStateMachine(ref orchestration);
-        OutQueue.Enqueue(ref stateMachine);
-    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Out<TState>(ref TState context, CommandDelegate<TState> action)
+        => OutQueue.Enqueue(ref context, action);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void In(Action action)
+        => InQueue.Enqueue(action);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void In<TState>(ref TState context, CommandDelegate<TState> action)
+        => InQueue.Enqueue(ref context, action);
+
+    //internal Orchestrated<TItem, TContext> Orchestrate<TItem>(ref TItem context)
+    //    => new(ref context, InQueue, OutQueue);
 }
 
 public delegate void OrchestrationAction<TContext>(ref TContext context);
@@ -258,6 +292,31 @@ public readonly struct Orchestration(Action action)
     }
 }
 
+internal struct OrchestrationCommand(OrchestrationQueue<OrchestrationCommand> queue, ref CoroutineStateMachine stateMachine)
+{
+    private readonly OrchestrationQueue<OrchestrationCommand> queue = queue;
+    private readonly CoroutineStateMachine stateMachine = stateMachine;
+
+    unsafe private delegate*<OrchestrationCommand, void> moveNext = &MoveNext;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    unsafe internal static void MoveNext(OrchestrationCommand command)
+    {
+        command.stateMachine.MoveNext();
+        command.moveNext = &Free;
+        command.queue.Enqueue(ref command);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Free(OrchestrationCommand command)
+    {
+        command.stateMachine.Free();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    unsafe internal void MoveNext() => moveNext(this);
+}
+
 public class OrchestrationQueue<T> : PartitionArray<T>
 {
     public struct QueueDrainer(OrchestrationQueue<T> queue, int item, int length)
@@ -280,7 +339,7 @@ public class OrchestrationQueue<T> : PartitionArray<T>
 
     public void Enqueue(ref T item)
     {
-        if(items >= Length)
+        if (items >= Length)
         {
             Expand();
         }
@@ -288,10 +347,62 @@ public class OrchestrationQueue<T> : PartitionArray<T>
         this[items++] = item;
     }
 
+    public bool TryDequeue(out T item)
+    {
+        if (items == 0)
+        {
+            item = default!;
+            return false;
+        }
+
+        item = this[--items];
+        return true;
+    }
+
     public void Clear()
     {
         items = 0;
     }
-    
+
     public QueueDrainer GetEnumerator() => new(this, 0, items);
+}
+
+public struct Orchestrated<TItem>(
+    ref TItem item,
+    CommandQueue inQueue)
+{
+    internal struct Payload(
+        ref TItem item,
+        CommandDelegate<TItem> action,
+        CommandQueue inQueue)
+    {
+        internal TItem item = item;
+        internal readonly CommandDelegate<TItem> action = action;
+        internal readonly CommandQueue inQueue = inQueue;
+    }
+
+    private TItem item = item;
+    private readonly CommandQueue inQueue = inQueue;
+
+    public void Orchestrate(CommandDelegate<TItem> action)
+    {
+        if(inQueue == null)
+        {
+            return;
+        }
+
+        Payload payload = new(ref item, action, inQueue);
+
+        WorkerQueue.OutQueue?.Enqueue(ref payload, static (ref payload) =>
+        {
+            payload.inQueue.Enqueue(ref payload.item, payload.action);
+        });
+    }
+}
+
+public static class OrchestratedExtensions
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Orchestrated<TItem> AsOrchestrated<TItem>(this TItem item)
+        => new(ref item, WorkerQueue.InQueue ?? throw new InvalidOperationException("InQueue is not initialized."));
 }
