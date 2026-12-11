@@ -12,8 +12,6 @@ internal static class CommandExecutor<TContext>
     [method: MethodImpl(MethodImplOptions.AggressiveInlining)]
     private class ExecutorQueue()
     {
-        internal bool Active = true;
-
         internal readonly PartitionArray<CommandContext> Items = new();
 
         internal int ReadCursor = 0;
@@ -32,7 +30,7 @@ internal static class CommandExecutor<TContext>
             ref var item = ref Items.GetRef(ReadCursor++);
             item.Action(ref item.Context);
             item = default;
-
+   
             if (ReadCursor == WriteCursor)
             {
                 ReadCursor = 0;

@@ -41,6 +41,22 @@ public class PartitionArray<T>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref T GetRef(int index)
+    {
+        var partition = index >> PartitionShift;
+        var innerIndex = index & PartitionMask;
+        return ref partitions[partition][innerIndex];
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SetRef(int index, ref T value)
+    {
+        var partition = index >> PartitionShift;
+        var innerIndex = index & PartitionMask;
+        partitions[partition][innerIndex] = value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Expand()
     {
         var partition = length >> PartitionShift;

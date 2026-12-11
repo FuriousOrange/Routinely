@@ -1,146 +1,106 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿namespace Routinely.Orchestration;
 
-namespace Routinely.Orchestration;
-
-public class RoundRobin<T>(T[] items)
+public class Orchestrator<TContext>
+    where TContext : class, IOrchestrationContext
 {
-    private int index = 0;
+    private readonly Orchestrator orchestrator;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T Next()
+    private readonly TContext context;
+
+    public TContext Context
     {
-        if(index < items.Length)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => context;
+    }
+
+    internal Orchestrator(Orchestrator orchestrator, TContext context)
+    {
+        this.orchestrator = orchestrator;
+        this.context = context;
+
+        context.Configure(orchestrator);
+        
+        for (var i = 0; i < orchestrator.WorkerCount; i++)
         {
-            return items[index++];
+            var worker = orchestrator.Workers[i];
+            var payload = (i,worker, context);
+
+            worker.Enqueue(ref payload, static (ref (int index, Worker worker, TContext context) payload) =>
+            {
+                payload.context.RegisterWorker(payload.index, payload.worker);
+            });
         }
-        else
-        {
-            index = 0;
-            return items[index++];
-        }
+
+        orchestrator.Barrier.SignalAndWait();
+        orchestrator.Barrier.SignalAndWait();
+
+    }
+
+    public Action CreatePhaseFunction(Action<PhaseFunctionBuilder<TContext>> configure)
+    {
+        var builder = new PhaseFunctionBuilder<TContext>(context);
+        configure(builder);
+        var pf = builder.Build();
+        return pf.Invoke;
     }
 }
 
-public class Orchestrator
+
+public class Orchestrator : IDisposable
 {
     public static Orchestrator Create(int workerCount)
         => new(workerCount);
 
     private readonly CommandQueue @in = CommandQueue.Create();
 
-    private readonly Worker[] workers;
+    internal readonly Worker[] Workers;
 
-    private readonly RoundRobin<Worker> roundRobin;
+    internal readonly Barrier Barrier;
 
-    private readonly List<Action<Orchestrator>> phases = [];
-
-    private readonly Barrier barrier;
-
-    public Worker Worker
+    public int WorkerCount
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => roundRobin.Next();
+        get => Workers.Length;
     }
 
     private Orchestrator(int workerCount)
     {
-        barrier = new Barrier(workerCount + 1);
+        Barrier = new Barrier(workerCount + 1);
 
-        workers = new Worker[workerCount];
-
-        roundRobin = new RoundRobin<Worker>(workers);
+        Workers = new Worker[workerCount];
 
         for (var i = 0; i < workerCount; i++)
         {
-            workers[i] = new Worker(barrier);
+            Workers[i] = new Worker(Barrier);
         }
 
-        barrier.SignalAndWait();
+        Barrier.SignalAndWait();
     }
 
-    public void Update()
+    public void ForEach(Action<Worker> action)
     {
-        for(var i = 0; i < workers.Length;i++)
+        for (var i = 0; i < Workers.Length; i++)
         {
-            workers[i].Out.Drain();
-        }
-
-        for(var i = 0; i < phases.Count; i++)
-        {
-            phases[i](this);
-            barrier.SignalAndWait();
-            barrier.SignalAndWait();
+            action(Workers[i]);
         }
     }
 
-    public Orchestrator AddPhase(Action<Orchestrator> phase)
-    {
-        phases.Add(phase);
-        return this;
-    }
+    public Orchestrator<TContext> Create<TContext>()
+        where TContext : class, IOrchestrationContext, new() => new(this, new TContext());
+
+    public Orchestrator<TContext> Create<TContext>(Func<TContext> factory)
+        where TContext : class, IOrchestrationContext => new(this, factory());
 
     public void Enqueue(Action action)
        => Worker.Current.Out.Enqueue(action);
 
     public void Enqueue<TContext>(ref TContext context, CommandDelegate<TContext> action)
        => Worker.Current.Out.Enqueue(ref context, action);
-}
 
-public class Worker
-{
-    [ThreadStatic]
-    private static Worker? current;
-
-    [NotNull]
-    internal static Worker Current
+    public void Dispose()
     {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => current!;
+        GC.SuppressFinalize(this);
+        ForEach(static worker => worker.Dispose());
+        Barrier.Dispose();
     }
-
-    internal readonly Barrier barrier;
-
-    internal readonly CommandQueue In = CommandQueue.Create();
-
-    internal readonly CommandQueue Out = CommandQueue.Create();
-
-    private readonly Thread thread;
-
-    public Worker(Barrier barrier)
-    {
-        this.barrier = barrier;
-
-        thread = new Thread(Start);
-        thread.Start();
-    }
-
-    public void Start()
-    {
-        Coroutine.ThreadInit();
-
-        current = this;
-
-        barrier.SignalAndWait();
-
-        while(true)
-        {
-            barrier.SignalAndWait();
-            In.Drain();
-            barrier.SignalAndWait();
-        }
-
-        //Coroutine.ThreadCleanup();
-    }
-
-    public void Enqueue(Action action)
-        => In.Enqueue(action);
-
-    public void Enqueue<TContext>(ref TContext context, CommandDelegate<TContext> action)
-        => In.Enqueue(ref context, action);
-
-    public void Sync(Action action)
-        => Out.Enqueue(action);
-
-    public void Sync<TContext>(ref TContext context, CommandDelegate<TContext> action)
-        => Out.Enqueue(ref context, action);
 }

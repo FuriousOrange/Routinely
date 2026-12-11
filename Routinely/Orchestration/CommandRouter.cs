@@ -18,12 +18,25 @@ internal static class CommandRouter
 
             while (id >= Trampolines.Length)
             {
-                var resized = new delegate*<ref Command, void>[Trampolines.Length * 2];
+                var intPtrs = Unsafe.As<IntPtr[]>(Trampolines);
+                Array.Resize(ref intPtrs, Trampolines.Length * 2);
 
-                for (int i = 0; i < Trampolines.Length; i++)
-                    resized[i] = Trampolines[i];
+                //int length = Trampolines.Length * 2;
+                //var newArray = new delegate*<void>[length];
 
-                Trampolines = resized;
+                //// Reinterpret as IntPtr[] since Array.Copy uses generic or object-based checks
+                //IntPtr[] src = Unsafe.As<IntPtr[]>(Trampolines);
+                //IntPtr[] dst = Unsafe.As<IntPtr[]>(newArray);
+
+                //Array.Copy(src, dst, length);
+                //Trampolines = Unsafe.As<delegate*<ref Command, void>[]>(newArray);
+
+                //var resized = new delegate*<ref Command, void>[Trampolines.Length * 2];
+
+                //for (int i = 0; i < Trampolines.Length; i++)
+                //    resized[i] = Trampolines[i];
+
+                //Trampolines = resized;
             }
 
             Trampolines[id] = trampoline;

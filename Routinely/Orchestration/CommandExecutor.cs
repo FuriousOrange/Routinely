@@ -4,8 +4,6 @@ internal static class CommandExecutor
 {
     private class ExecutorQueue()
     {
-        public bool Active = true;
-
         public readonly PartitionArray<Action> Items = new();
 
         public int ReadCursor = 0;
