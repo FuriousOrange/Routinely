@@ -128,5 +128,10 @@ public class OrchestratorTests : OrchestratorTestBase
 
         // Act
         pf();
+
+        orch.Context.Workers.ToList().ForEach(w =>
+        {
+            w.SyncItems.Clear();
+        });
     }
 }
