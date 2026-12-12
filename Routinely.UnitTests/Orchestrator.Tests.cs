@@ -29,7 +29,7 @@ public class OrchestratorTests : OrchestratorTestBase
     }
 
     [TestMethod]
-    public void MyTestMethod()
+    public void Phase_Function_Round_Robin_Workers()
     {
         // Arrange
         var orch = Orchestrator.Create<OrchestrationContext>();
@@ -52,7 +52,7 @@ public class OrchestratorTests : OrchestratorTestBase
     }
 
     [TestMethod]
-    public void PhaseFunction()
+    public void Phase_Function_Work_Over_All_Workers()
     {
         // Arrange
         var orch = Orchestrator.Create<OrchestrationContext>();
@@ -75,7 +75,7 @@ public class OrchestratorTests : OrchestratorTestBase
     }
 
     [TestMethod]
-    public void MyTestMethod2()
+    public void Phase_Function_Worker_Thread_Affinity()
     {
         // Arrange
         var orch = Orchestrator.Create<OrchestrationContext>();
@@ -105,15 +105,15 @@ public class OrchestratorTests : OrchestratorTestBase
     }
 
     [TestMethod]
-    public void Gorduz()
+    public void Phase_Function_Enumerable_Round_Robin_Workers()
     {
         // Arrange
         var orch = Orchestrator.Create<OrchestrationContext>();
 
-        var items = new List<int>()
-        {
+        List<int> items =
+        [
             1,2,3,4,5,6,7,8,9,10,11,12
-        };
+        ];
 
         var pf = orch.CreatePhaseFunction(builder =>
         {
@@ -129,9 +129,21 @@ public class OrchestratorTests : OrchestratorTestBase
         // Act
         pf();
 
-        orch.Context.Workers.ToList().ForEach(w =>
-        {
-            w.SyncItems.Clear();
-        });
+        // Assert
+        orch.Context.Workers[0].SyncItems[0].Should().Be(1);
+        orch.Context.Workers[0].SyncItems[1].Should().Be(5);
+        orch.Context.Workers[0].SyncItems[2].Should().Be(9);
+
+        orch.Context.Workers[1].SyncItems[0].Should().Be(2);
+        orch.Context.Workers[1].SyncItems[1].Should().Be(6);
+        orch.Context.Workers[1].SyncItems[2].Should().Be(10);
+
+        orch.Context.Workers[2].SyncItems[0].Should().Be(3);
+        orch.Context.Workers[2].SyncItems[1].Should().Be(7);
+        orch.Context.Workers[2].SyncItems[2].Should().Be(11);
+
+        orch.Context.Workers[3].SyncItems[0].Should().Be(4);
+        orch.Context.Workers[3].SyncItems[1].Should().Be(8);
+        orch.Context.Workers[3].SyncItems[2].Should().Be(12);
     }
 }
