@@ -50,26 +50,28 @@ internal static class CommandExecutor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Enqueue(int queueId, Action action)
     {
-        if (queueId >= Queue.Length || Queue[queueId] == null)
+        var queues = Volatile.Read(ref Queue);
+        if (queueId >= queues.Length || queues[queueId] == null)
         {
             lock (Lock)
             {
                 while (queueId >= Queue.Length)
                 {
-                    Array.Resize(ref Queue, Queue.Length * 2);
+                    var resized = Queue;
+                    Array.Resize(ref resized, Queue.Length * 2);
+                    Volatile.Write(ref Queue, resized);
                 }
-
 
                 if (Queue[queueId] == null)
                 {
-                    Queue[queueId] = new ExecutorQueue();
+                    Volatile.Write(ref Queue[queueId], new ExecutorQueue());
                 }
+
+                queues = Queue;
             }
         }
 
-        var queue = Queue[queueId];
-
-        queue.Enqueue(action);
+        queues[queueId].Enqueue(action);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

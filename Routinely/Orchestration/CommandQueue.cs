@@ -53,29 +53,21 @@ internal class CommandQueue
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ref Command Dequeue()
-    {
-        ref var command = ref items.GetRef(readIndex++);
-
-        if (readIndex == writeIndex)
-        {
-            readIndex = 0;
-            writeIndex = 0;
-        }
-
-        return ref command;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Drain()
     {
         unsafe
         {
             while (readIndex < writeIndex)
             {
-                ref var command = ref Dequeue();
-                CommandRouter.Trampolines![command.CommandId](ref command);
+                ref var command = ref items.GetRef(readIndex++);
+                CommandRouter.Trampolines[command.CommandId](ref command);
                 command = default;
+            }
+
+            if (readIndex == writeIndex)
+            {
+                readIndex = 0;
+                writeIndex = 0;
             }
         }
     }

@@ -6,7 +6,7 @@ internal static class CommandRouter
 
     internal static int CommandExecutorId;
 
-    unsafe internal static delegate*<ref Command, void>[]? Trampolines;
+    unsafe internal static delegate*<ref Command, void>[] Trampolines = null!;
 
     unsafe internal static int RegisterTrampoline(delegate*<ref Command, void> trampoline)
     {
@@ -14,32 +14,20 @@ internal static class CommandRouter
         {
             var id = CommandExecutorId++;
 
-            Trampolines ??= new delegate*<ref Command, void>[256];
+            var current = Trampolines ?? new delegate*<ref Command, void>[256];
 
-            while (id >= Trampolines.Length)
+            if (id >= current.Length)
             {
-                var intPtrs = Unsafe.As<IntPtr[]>(Trampolines);
-                Array.Resize(ref intPtrs, Trampolines.Length * 2);
+                var intPtrs = Unsafe.As<IntPtr[]>(current);
 
-                //int length = Trampolines.Length * 2;
-                //var newArray = new delegate*<void>[length];
+                Array.Resize(ref intPtrs, current.Length * 2);
 
-                //// Reinterpret as IntPtr[] since Array.Copy uses generic or object-based checks
-                //IntPtr[] src = Unsafe.As<IntPtr[]>(Trampolines);
-                //IntPtr[] dst = Unsafe.As<IntPtr[]>(newArray);
-
-                //Array.Copy(src, dst, length);
-                //Trampolines = Unsafe.As<delegate*<ref Command, void>[]>(newArray);
-
-                //var resized = new delegate*<ref Command, void>[Trampolines.Length * 2];
-
-                //for (int i = 0; i < Trampolines.Length; i++)
-                //    resized[i] = Trampolines[i];
-
-                //Trampolines = resized;
+                current = Unsafe.As<delegate*<ref Command, void>[]>(intPtrs);
             }
 
-            Trampolines[id] = trampoline;
+            current[id] = trampoline;
+
+            Volatile.Write(ref Trampolines, current);
 
             return id;
         }

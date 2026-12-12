@@ -9,18 +9,22 @@ internal static class CommandExecutor<TContext>
         public readonly CommandDelegate<TContext> Action = action;
     }
 
-    [method: MethodImpl(MethodImplOptions.AggressiveInlining)]
     private class ExecutorQueue()
     {
-        internal readonly PartitionArray<CommandContext> Items = new();
+        public readonly PartitionArray<CommandContext> Items = new();
 
-        internal int ReadCursor = 0;
+        public int ReadCursor = 0;
 
-        internal int WriteCursor = 0;
+        public int WriteCursor = 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Enqueue(ref TContext context, CommandDelegate<TContext> action)
         {
+            if (WriteCursor >= Items.Length)
+            {
+                Items.Expand();
+            }
+
             Items[WriteCursor++] = new CommandContext(ref context, action);
         }
 
@@ -30,7 +34,7 @@ internal static class CommandExecutor<TContext>
             ref var item = ref Items.GetRef(ReadCursor++);
             item.Action(ref item.Context);
             item = default;
-   
+
             if (ReadCursor == WriteCursor)
             {
                 ReadCursor = 0;
@@ -43,7 +47,7 @@ internal static class CommandExecutor<TContext>
 
     private static ExecutorQueue[] Queue = new ExecutorQueue[256];
 
-    public static readonly int Id;
+    internal static readonly int Id;
 
     unsafe static CommandExecutor()
     {
@@ -53,35 +57,33 @@ internal static class CommandExecutor<TContext>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Enqueue(int queueId, ref TContext context, CommandDelegate<TContext> action)
     {
-        if (queueId >= Queue.Length || Queue[queueId] == null)
+        var queues = Volatile.Read(ref Queue);
+        if (queueId >= queues.Length || queues[queueId] == null)
         {
             lock (Lock)
             {
                 while (queueId >= Queue.Length)
                 {
-                    Array.Resize(ref Queue, Queue.Length * 2);
+                    var resized = Queue;
+                    Array.Resize(ref resized, Queue.Length * 2);
+                    Volatile.Write(ref Queue, resized);
                 }
 
                 if (Queue[queueId] == null)
                 {
-                    Queue[queueId] = new ExecutorQueue();
+                    Volatile.Write(ref Queue[queueId], new ExecutorQueue());
                 }
+
+                queues = Queue;
             }
         }
 
-        var queue = Queue[queueId];
-
-        if (queue.WriteCursor >= queue.Items.Length)
-        {
-            queue.Items.Expand();
-        }
-
-        queue.Enqueue(ref context, action);
+        queues[queueId].Enqueue(ref context, action);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Execute(ref Command command)
     {
-        Queue[command.QueueId].Dequeue();
+        Volatile.Read(ref Queue)[command.QueueId].Dequeue();
     }
 }

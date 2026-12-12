@@ -37,13 +37,13 @@ public abstract class OrchestrationContext<TWorkerContext> : IOrchestrationConte
         worker.Enqueue(ref workerContext, action);
     }
 
-    internal static void Worker(TWorkerContext workerContext, CommandDelegate<TWorkerContext> action)
+    public static void Worker(TWorkerContext workerContext, CommandDelegate<TWorkerContext> action)
     {
         var worker = workerContext.Worker;
         worker.Enqueue(ref workerContext, action);
     }
 
-    internal void Worker<T>(ref T item, CommandDelegate<(T Item, TWorkerContext Worker)> action)
+    public void Worker<T>(ref T item, CommandDelegate<(T Item, TWorkerContext Worker)> action)
     {
         var workerContext = NextWorker.Next();
         var worker = workerContext.Worker;
